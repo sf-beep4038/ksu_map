@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>京都産業大学 キャンパスマップ | 新入生ガイド</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Leaflet.js CSS & JS (APIキー不要で実地図・航空写真を利用) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            ksu: {
+              navy: '#00205B',
+              navyLight: '#0A3688',
+              navyDark: '#00143A',
+              gold: '#D99B26',
+              goldLight: '#FDF6E7',
+              sky: '#0284C7',
+              bg: '#F1F5F9'
+            }
+          },
+          fontFamily: {
+            sans: ['"Noto Sans JP"', 'Inter', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* カスタムスクロールバー非表示（横スクロールチップ用） */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* Leafletマップのカスタマイズ */
+    #leaflet-map {
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      background: #E6EEF6;
+    }
+
+    .leaflet-control-attribution {
+      font-size: 9px !important;
+      background: rgba(255, 255, 255, 0.8) !important;
+      padding: 1px 5px !important;
+    }
+
+    /* カスタム建物マーカー（常に建物名ラベル付きで表示） */
+    .ksu-marker-wrapper {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transform: translate(-50%, -100%);
+      cursor: pointer;
+      transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    .ksu-marker-wrapper:hover {
+      transform: translate(-50%, -104%) scale(1.06);
+      z-index: 900 !important;
+    }
+
+    .ksu-marker-wrapper.is-selected {
+      transform: translate(-50%, -106%) scale(1.14);
+      z-index: 1000 !important;
+    }
+
+    .ksu-marker-wrapper.is-dimmed {
+      opacity: 0.35;
+    }
+
+    .ksu-marker-label {
+      background: #00205B;
+      color: #FFFFFF;
+      font-family: 'Noto Sans JP', sans-serif;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 9999px;
+      white-space: nowrap;
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 3px 8px rgba(0, 20, 58, 0.35);
+      margin-bottom: 2px;
+      letter-spacing: 0.01em;
+    }
+
+    .ksu-marker-wrapper.is-selected .ksu-marker-label {
+      background: #D99B26;
+      color: #00143A;
+      border-color: #FFFFFF;
+      box-shadow: 0 4px 12px rgba(217, 155, 38, 0.55);
+    }
+
+    .ksu-marker-pin {
+      width: 14px;
+      height: 14px;
+      background: #00205B;
+      border: 2.5px solid #FFFFFF;
+      border-radius: 50%;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+      position: relative;
+    }
+
+    .ksu-marker-wrapper.is-selected .ksu-marker-pin {
+      background: #D99B26;
+      width: 16px;
+      height: 16px;
+    }
+
+    @keyframes pulse-ring {
+      0% {
+        transform: translate(-50%, -50%) scale(0.8);
+        opacity: 0.9;
+      }
+      100% {
+        transform: translate(-50%, -50%) scale(2.6);
+        opacity: 0;
+      }
+    }
+
+    .ksu-marker-wrapper.is-selected .ksu-marker-pin::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #D99B26;
+      animation: pulse-ring 1.6s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+      z-index: -1;
+    }
+
+    /* ランドマーク（正門・バス停）マーカー */
+    .ksu-landmark-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      background: rgba(30, 41, 59, 0.92);
+      color: #FFFFFF;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 8px;
+      border: 1.5px solid #FFFFFF;
+      white-space: nowrap;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.28);
+      transform: translate(-50%, -50%);
+    }
+
+    /* ボトムシートのスムーズなトランジション */
+    #bottom-sheet {
+      transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+    }
+  </style>
+</head>
+<body class="bg-slate-200 text-slate-800 antialiased flex justify-center min-h-screen overflow-hidden">
+
+  <!-- モバイルファースト・アプリコンテナ -->
+  <div id="app-container" class="relative w-full max-w-[480px] h-[100dvh] bg-ksu-bg flex flex-col shadow-2xl overflow-hidden border-x border-slate-300">
+
+    <!-- ヘッダー＆検索・クイック選択エリア -->
+    <header class="bg-ksu-navy text-white z-20 shadow-md shrink-0">
+      <!-- トップバー -->
+      <div class="px-4 pt-3 pb-2 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center border border-white/20">
+            <svg class="w-5 h-5 text-ksu-gold" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/>
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/>
+            </svg>
+          </div>
+          <div>
+            <p class="text-[10px] tracking-wider text-blue-200 font-medium leading-none">KYOTO SANGYO UNIVERSITY</p>
+            <h1 class="text-base font-bold tracking-tight leading-snug">新入生キャンパスマップ</h1>
+          </div>
+        </div>
+        <button id="btn-all-list" type="button" class="text-xs bg-white/15 hover:bg-white/25 active:bg-white/30 text-white px-3 py-1.5 rounded-full font-medium transition flex items-center gap-1 border border-white/15">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/>
+          </svg>
+          一覧
+        </button>
+      </div>
+
+      <!-- 検索バー -->
+      <div class="px-4 pb-2.5">
+        <div class="relative">
+          <span class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+            </svg>
+          </span>
+          <input
+            id="search-input"
+            type="text"
+            placeholder="建物名・特徴で検索（例：12号館、食堂、英語）"
+            class="w-full bg-white text-slate-800 placeholder-slate-400 text-sm rounded-xl pl-9 pr-9 py-2.5 focus:outline-none focus:ring-2 focus:ring-ksu-gold shadow-inner"
+            autocomplete="off"
+          >
+          <button id="btn-clear-search" type="button" class="hidden absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600" aria-label="検索をクリア">
+            <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+              <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- クイック選択チップ（横スクロール） -->
+      <div id="quick-chips" class="flex items-center gap-2 px-4 pb-3 overflow-x-auto no-scrollbar">
+        <!-- JSで7建物のチップを動的生成 -->
+      </div>
+    </header>
+
+    <!-- メイン地図表示エリア（実際の地理座標ベース） -->
+    <main class="relative flex-1 w-full overflow-hidden">
+
+      <!-- 左上：地図タイプ切り替え（標準地図 / 航空写真） -->
+      <div class="absolute top-3 left-3 z-[500] flex bg-white/95 backdrop-blur-sm rounded-xl shadow-md border border-slate-200 p-1 gap-1">
+        <button id="btn-layer-street" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-ksu-navy text-white transition">
+          標準地図
+        </button>
+        <button id="btn-layer-satellite" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 transition">
+          航空写真
+        </button>
+      </div>
+
+      <!-- 右上：ズーム＆全体表示コントロール -->
+      <div class="absolute top-3 right-3 z-[500] flex flex-col bg-white/95 backdrop-blur-sm rounded-xl shadow-md border border-slate-200 overflow-hidden">
+        <button id="btn-zoom-in" type="button" class="p-2.5 text-ksu-navy hover:bg-slate-100 active:bg-slate-200 border-b border-slate-200 transition" aria-label="拡大">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v12m6-6H6"/>
+          </svg>
+        </button>
+        <button id="btn-zoom-out" type="button" class="p-2.5 text-ksu-navy hover:bg-slate-100 active:bg-slate-200 border-b border-slate-200 transition" aria-label="縮小">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M18 12H6"/>
+          </svg>
+        </button>
+        <button id="btn-zoom-reset" type="button" class="p-2.5 text-slate-600 hover:bg-slate-100 active:bg-slate-200 transition" aria-label="キャンパス全体表示" title="キャンパス全体表示">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Leaflet 実地図コンテナ -->
+      <div id="leaflet-map"></div>
+
+      <!-- 初期ヒントバナー -->
+      <div id="map-hint-banner" class="absolute bottom-5 left-4 right-4 z-[500] bg-white/95 backdrop-blur-md px-4 py-3 rounded-2xl shadow-lg border border-slate-200 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <span class="w-9 h-9 rounded-xl bg-ksu-goldLight text-ksu-gold flex items-center justify-center shrink-0 font-bold text-lg">📍</span>
+          <p class="text-xs text-slate-700 leading-relaxed">
+            実際の地図上の<strong class="text-ksu-navy">建物名ピン</strong>や上の<strong class="text-ksu-navy">ボタン</strong>をタップすると、行き方とGoogleマップルートが見られます！
+          </p>
+        </div>
+      </div>
+    </main>
+
+    <!-- ボトムシート風・建物詳細カード -->
+    <section
+      id="bottom-sheet"
+      class="absolute bottom-0 left-0 right-0 z-[600] bg-white rounded-t-3xl shadow-[0_-8px_30px_rgba(0,15,45,0.22)] border-t border-slate-200 transform translate-y-full opacity-0 pointer-events-none"
+      aria-live="polite"
+    >
+      <!-- ドラッグハンドル風バー＆閉じるボタン -->
+      <div class="pt-2.5 pb-1 px-5 flex items-center justify-between">
+        <div class="w-10"></div>
+        <div class="w-10 h-1.5 rounded-full bg-slate-300"></div>
+        <button id="btn-close-sheet" type="button" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition" aria-label="詳細を閉じる">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- 詳細コンテンツ本体 -->
+      <div class="px-5 pb-5 pt-1">
+        <!-- タイトル＆カテゴリバッジ -->
+        <div class="flex items-start justify-between gap-2 mb-2.5">
+          <div>
+            <div class="flex items-center gap-2 mb-1">
+              <span id="detail-badge" class="inline-block px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-ksu-navy text-white">講義棟</span>
+              <span id="detail-area" class="text-xs font-medium text-slate-500">中央エリア</span>
+            </div>
+            <h2 id="detail-title" class="text-xl font-bold text-ksu-navy tracking-tight">サギタリウス館</h2>
+          </div>
+          <!-- 目安時間バッジ -->
+          <div class="bg-ksu-goldLight border border-amber-200/80 px-3 py-1.5 rounded-xl text-right shrink-0">
+            <p class="text-[10px] font-bold text-amber-800 leading-none mb-0.5">正門・バス停から</p>
+            <p id="detail-time" class="text-sm font-bold text-amber-900 leading-tight">徒歩 約4分</p>
+          </div>
+        </div>
+
+        <!-- 設備・フロア情報 -->
+        <div class="grid grid-cols-2 gap-2 mb-2.5">
+          <div class="bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
+            <p class="text-[10px] text-slate-400 font-bold">主な用途・学部</p>
+            <p id="detail-usage" class="text-xs font-semibold text-slate-700 mt-0.5">全学部共通・食堂</p>
+          </div>
+          <div class="bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
+            <p class="text-[10px] text-slate-400 font-bold">館内設備・目印</p>
+            <p id="detail-facility" class="text-xs font-semibold text-slate-700 mt-0.5">カフェ・コンビニ・ATM</p>
+          </div>
+        </div>
+
+        <!-- 新入生向けワンポイントアドバイス -->
+        <div class="bg-blue-50/80 border border-blue-100 rounded-2xl p-3 mb-3">
+          <div class="flex items-center gap-1.5 mb-1">
+            <span class="text-sm">🎓</span>
+            <span class="text-xs font-bold text-ksu-navy">新入生ワンポイントアドバイス</span>
+          </div>
+          <p id="detail-advice" class="text-xs text-slate-700 leading-relaxed">
+            アドバイス本文がここに入ります。
+          </p>
+        </div>
+
+        <!-- Googleマップでルートを見る（外部連携リンク） -->
+        <a
+          id="btn-google-maps"
+          href="#"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="w-full mb-2.5 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition"
+        >
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/>
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/>
+          </svg>
+          Googleマップでここへのルートを見る
+          <svg class="w-3.5 h-3.5 opacity-80" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
+          </svg>
+        </a>
+
+        <!-- 前へ / 次へ ナビゲーションボタン -->
+        <div class="flex items-center gap-2">
+          <button id="btn-prev-bldg" type="button" class="flex-1 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-700 font-bold text-xs flex items-center justify-center gap-1 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/>
+            </svg>
+            前の建物
+          </button>
+          <button id="btn-focus-bldg" type="button" class="py-2.5 px-3.5 rounded-xl bg-ksu-navy/10 hover:bg-ksu-navy/15 text-ksu-navy font-bold text-xs flex items-center justify-center gap-1 transition">
+            位置を再表示
+          </button>
+          <button id="btn-next-bldg" type="button" class="flex-1 py-2.5 px-3 rounded-xl bg-ksu-navy hover:bg-ksu-navyLight active:bg-ksu-navyDark text-white font-bold text-xs flex items-center justify-center gap-1 transition shadow-sm">
+            次の建物
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 全建物一覧モーダル（ヘッダーの「一覧」ボタンから開閉） -->
+    <div id="list-modal" class="hidden absolute inset-0 z-[700] bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div class="bg-white w-full max-h-[85dvh] rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+        <div class="px-5 py-4 bg-ksu-navy text-white flex items-center justify-between shrink-0">
+          <div>
+            <h2 class="text-base font-bold">授業でよく使う建物一覧（全7棟）</h2>
+            <p class="text-[11px] text-blue-200">タップすると地図上の正確な位置へ移動します</p>
+          </div>
+          <button id="btn-close-modal" type="button" class="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+        <div id="modal-list-container" class="p-4 overflow-y-auto space-y-2.5">
+          <!-- JSで一覧カードを動的生成 -->
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    /**
+     * 京都産業大学（京都市北区上賀茂本山）の実際の緯度経度に基づく主要7建物データ
+     * ・南西側の正門・バス停(35.0695, 135.7568)から北東に向かって広がる実地形に合わせて配置
+     */
+    const CAMPUS_CENTER = [35.0711, 135.7577];
+    const DEFAULT_ZOOM = 17;
+
+    const BUILDINGS = [
+      {
+        id: 'sagittarius',
+        name: 'サギタリウス館',
+        shortName: 'サギタリウス館',
+        category: 'ランドマーク・講義棟',
+        area: 'キャンパス中央エリア',
+        walkTime: '徒歩 約4分',
+        usage: '全学部共通・大講義室',
+        facility: '食堂・カフェ・コンビニ・ATM',
+        advice: '正門・ピロティから階段やエスカレーターを上がってすぐ正面にある京産大のシンボル建物！1・2階に食堂やコンビニがあり、まずはここを基準に覚えると迷いません。',
+        lat: 35.0706,
+        lng: 135.7574,
+        keywords: ['さぎたりうす', '食堂', 'コンビニ', 'カフェ', '中心', '共通']
+      },
+      {
+        id: 'tenchi',
+        name: '天地館',
+        shortName: '天地館',
+        category: '共通教育・講義棟',
+        area: '中央・サギタリウス館北側',
+        walkTime: '徒歩 約5分',
+        usage: '1年次必修・外国語・共通講義',
+        facility: 'ラウンジ・自習スペース・売店',
+        advice: 'サギタリウス館のすぐ北側に位置し、1年次の共通教育科目や英語などの語学授業が多く開講されます。5号館や10号館へ抜ける通り道にもなっています。',
+        lat: 35.0715,
+        lng: 135.7575,
+        keywords: ['てんちかん', '英語', '語学', '1年', '共通']
+      },
+      {
+        id: '10',
+        name: '10号館',
+        shortName: '10号館',
+        category: '専門・実習棟',
+        area: '西側エリア（並楽館・図書館近く）',
+        walkTime: '徒歩 約5分',
+        usage: '外国語学部・国際関係学部など',
+        facility: 'CALL教室（語学演習）・研究室',
+        advice: 'キャンパスの西側、並楽館（食堂）や図書館の近くにある建物です。正門バス停から西側のルートを使えば意外とスムーズに到着できます。',
+        lat: 35.0714,
+        lng: 135.7565,
+        keywords: ['10号館', '１０号館', '外国語', '国際', '並楽館', '西側']
+      },
+      {
+        id: '5',
+        name: '5号館',
+        shortName: '5号館',
+        category: '専門講義棟',
+        area: '中央北寄りエリア',
+        walkTime: '徒歩 約6分',
+        usage: '法学部・経済学部など専門講義',
+        facility: '中〜大講義室・自販機コーナー',
+        advice: '天地館のさらに北側に位置する講義棟です。すぐ東隣に6号館が並んでいるので、授業前に建物入り口の番号表示を確認しましょう！',
+        lat: 35.0722,
+        lng: 135.7572,
+        keywords: ['5号館', '５号館', '法学部', '経済学部', '中央北']
+      },
+      {
+        id: '6',
+        name: '6号館',
+        shortName: '6号館',
+        category: '専門講義棟',
+        area: '中央北寄り・5号館東隣',
+        walkTime: '徒歩 約6分',
+        usage: '経営学部・社会系講義など',
+        facility: '階段教室・PC教室・ラウンジ',
+        advice: '5号館のすぐ東隣に位置する講義棟です。中央広場や天地館側から北側へ進むとアクセスしやすく、多くの学部講義で使われます。',
+        lat: 35.0725,
+        lng: 135.7580,
+        keywords: ['6号館', '６号館', '経営学部', '階段教室']
+      },
+      {
+        id: '12',
+        name: '12号館',
+        shortName: '12号館',
+        category: '理系・実験講義棟',
+        area: '東側エリア（雄飛館・体育館方面）',
+        walkTime: '徒歩 約8分',
+        usage: '理学部・情報理工学部・生命科学部',
+        facility: '実験室・コンピュータ演習室・ラウンジ',
+        advice: 'キャンパスの東側、雄飛館や総合体育館方面に位置する理系中心の建物です。正門バス停から距離があるため、1限の日は余裕を持って移動しましょう。',
+        lat: 35.0721,
+        lng: 135.7591,
+        keywords: ['12号館', '１２号館', '理学部', '情報理工', '生命科学', '実験', '東側']
+      },
+      {
+        id: 'shinri',
+        name: '心理館',
+        shortName: '心理館',
+        category: '専門講義・実習棟',
+        area: 'サギタリウス館 東〜南東エリア',
+        walkTime: '徒歩 約6分',
+        usage: '現代社会学部・心理学関連講義',
+        facility: '心理学実験室・カウンセリング実習室',
+        advice: 'サギタリウス館から東〜南東側（第3研究室棟・心理学部エリア付近）にある建物です。実験室や実習室が入っており、サギタリウス館を目印に東へ進むと分かりやすいです。',
+        lat: 35.0709,
+        lng: 135.7586,
+        keywords: ['しんりかん', '心理', '現代社会', '南東']
+      }
+    ];
+
+    // 目印（正門・バス停）データ
+    const LANDMARKS = [
+      {
+        name: '🚌 正門・バス停（神山ホール前）',
+        lat: 35.0695,
+        lng: 135.7568
+      }
+    ];
+
+    // アプリの状態管理
+    const state = {
+      selectedId: null,
+      searchQuery: '',
+      mapLayer: 'street', // 'street' | 'satellite'
+      map: null,
+      layers: {},
+      markers: {}
+    };
+
+    // DOM要素の参照
+    const quickChipsEl = document.getElementById('quick-chips');
+    const bottomSheet = document.getElementById('bottom-sheet');
+    const mapHintBanner = document.getElementById('map-hint-banner');
+    const searchInput = document.getElementById('search-input');
+    const btnClearSearch = document.getElementById('btn-clear-search');
+    const listModal = document.getElementById('list-modal');
+    const modalListContainer = document.getElementById('modal-list-container');
+    const btnLayerStreet = document.getElementById('btn-layer-street');
+    const btnLayerSatellite = document.getElementById('btn-layer-satellite');
+
+    /**
+     * 初期化処理
+     */
+    function init() {
+      initLeafletMap();
+      renderQuickChips();
+      renderMapMarkers();
+      renderModalList();
+      bindEvents();
+    }
+
+    /**
+     * Leaflet地図の初期化（標準地図＆航空写真レイヤー）
+     */
+    function initLeafletMap() {
+      state.map = L.map('leaflet-map', {
+        center: CAMPUS_CENTER,
+        zoom: DEFAULT_ZOOM,
+        zoomControl: false, // 右上のカスタムUIボタンを使用
+        attributionControl: true
+      });
+
+      // 標準地図タイル（OpenStreetMap）
+      state.layers.street = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      });
+
+      // 航空写真タイル（Esri World Imagery - 建物の屋根や地形が鮮明に確認可能）
+      state.layers.satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 19,
+        attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics'
+      });
+
+      // デフォルトで標準地図を表示
+      state.layers.street.addTo(state.map);
+
+      // 目印（正門・バス停）のマーカーを追加
+      LANDMARKS.forEach(lm => {
+        const icon = L.divIcon({
+          className: '',
+          html: `<div class="ksu-landmark-badge">${lm.name}</div>`,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0]
+        });
+        L.marker([lm.lat, lm.lng], { icon, interactive: false }).addTo(state.map);
+      });
+    }
+
+    /**
+     * 地図レイヤーの切り替え（標準地図 / 航空写真）
+     */
+    function switchMapLayer(type) {
+      if (state.mapLayer === type) return;
+      state.mapLayer = type;
+
+      if (type === 'street') {
+        state.map.removeLayer(state.layers.satellite);
+        state.layers.street.addTo(state.map);
+        btnLayerStreet.className = 'px-2.5 py-1.5 rounded-lg text-xs font-bold bg-ksu-navy text-white transition';
+        btnLayerSatellite.className = 'px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 transition';
+      } else {
+        state.map.removeLayer(state.layers.street);
+        state.layers.satellite.addTo(state.map);
+        btnLayerSatellite.className = 'px-2.5 py-1.5 rounded-lg text-xs font-bold bg-ksu-navy text-white transition';
+        btnLayerStreet.className = 'px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 transition';
+      }
+    }
+
+    /**
+     * 上部クイック選択チップの描画
+     */
+    function renderQuickChips() {
+      const filtered = filterBuildings(state.searchQuery);
+      quickChipsEl.innerHTML = '';
+
+      if (filtered.length === 0) {
+        quickChipsEl.innerHTML = `<span class="text-xs text-blue-200 py-1">一致する建物が見つかりません</span>`;
+        return;
+      }
+
+      filtered.forEach(bldg => {
+        const isSelected = state.selectedId === bldg.id;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.id = bldg.id;
+        btn.className = isSelected
+          ? 'shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold bg-ksu-gold text-ksu-navyDark shadow-sm transition transform scale-105'
+          : 'shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium bg-white/15 hover:bg-white/25 text-white border border-white/20 transition';
+        btn.textContent = bldg.shortName;
+        btn.addEventListener('click', () => selectBuilding(bldg.id, true));
+        quickChipsEl.appendChild(btn);
+      });
+    }
+
+    /**
+     * 地図上の建物ピン（名前ラベル付き）を描画・更新
+     */
+    function renderMapMarkers() {
+      const filteredIds = new Set(filterBuildings(state.searchQuery).map(b => b.id));
+
+      BUILDINGS.forEach(bldg => {
+        const isSelected = state.selectedId === bldg.id;
+        const isDimmed = state.searchQuery.trim() !== '' && !filteredIds.has(bldg.id);
+
+        const html = `
+          <div class="ksu-marker-wrapper ${isSelected ? 'is-selected' : ''} ${isDimmed ? 'is-dimmed' : ''}">
+            <div class="ksu-marker-label">${bldg.shortName}</div>
+            <div class="ksu-marker-pin"></div>
+          </div>
+        `;
+
+        const customIcon = L.divIcon({
+          className: '',
+          html: html,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0]
+        });
+
+        if (state.markers[bldg.id]) {
+          state.markers[bldg.id].setIcon(customIcon);
+          state.markers[bldg.id].setZIndexOffset(isSelected ? 1000 : 100);
+        } else {
+          const marker = L.marker([bldg.lat, bldg.lng], {
+            icon: customIcon,
+            zIndexOffset: isSelected ? 1000 : 100
+          }).addTo(state.map);
+
+          marker.on('click', () => {
+            selectBuilding(bldg.id, true);
+          });
+
+          state.markers[bldg.id] = marker;
+        }
+      });
+    }
+
+    /**
+     * 一覧モーダル内のリスト描画
+     */
+    function renderModalList() {
+      modalListContainer.innerHTML = '';
+      BUILDINGS.forEach(bldg => {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'w-full text-left p-3.5 rounded-2xl bg-slate-50 hover:bg-blue-50/70 border border-slate-200 transition flex items-center justify-between gap-3';
+        card.innerHTML = `
+          <div>
+            <div class="flex items-center gap-2 mb-1">
+              <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-ksu-navy text-white">${bldg.category}</span>
+              <span class="text-[11px] text-slate-500">${bldg.area}</span>
+            </div>
+            <h3 class="text-base font-bold text-ksu-navy">${bldg.name}</h3>
+            <p class="text-xs text-slate-600 mt-0.5 line-clamp-1">${bldg.usage}</p>
+          </div>
+          <div class="text-right shrink-0">
+            <span class="inline-block px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 text-xs font-bold">${bldg.walkTime}</span>
+          </div>
+        `;
+        card.addEventListener('click', () => {
+          listModal.classList.add('hidden');
+          selectBuilding(bldg.id, true);
+        });
+        modalListContainer.appendChild(card);
+      });
+    }
+
+    /**
+     * 検索クエリによるフィルタリング
+     */
+    function filterBuildings(query) {
+      const q = query.trim().toLowerCase();
+      if (!q) return BUILDINGS;
+      return BUILDINGS.filter(b => {
+        return (
+          b.name.toLowerCase().includes(q) ||
+          b.category.toLowerCase().includes(q) ||
+          b.area.toLowerCase().includes(q) ||
+          b.usage.toLowerCase().includes(q) ||
+          b.facility.toLowerCase().includes(q) ||
+          b.advice.toLowerCase().includes(q) ||
+          b.keywords.some(k => k.toLowerCase().includes(q))
+        );
+      });
+    }
+
+    /**
+     * 建物を選択して地図をフォーカス＆詳細ボトムシートを表示
+     */
+    function selectBuilding(id, shouldFocus = true) {
+      const bldg = BUILDINGS.find(b => b.id === id);
+      if (!bldg) return;
+
+      state.selectedId = id;
+
+      // UI更新
+      renderQuickChips();
+      renderMapMarkers();
+
+      // 選択チップが見えるように横スクロール調整
+      const activeChip = quickChipsEl.querySelector(`button[data-id="${id}"]`);
+      if (activeChip) {
+        activeChip.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      }
+
+      // 詳細カードの内容を反映
+      document.getElementById('detail-badge').textContent = bldg.category;
+      document.getElementById('detail-area').textContent = bldg.area;
+      document.getElementById('detail-title').textContent = bldg.name;
+      document.getElementById('detail-time').textContent = bldg.walkTime;
+      document.getElementById('detail-usage').textContent = bldg.usage;
+      document.getElementById('detail-facility').textContent = bldg.facility;
+      document.getElementById('detail-advice').textContent = bldg.advice;
+
+      // Googleマップでルートを見るリンクのURLを更新（正確な緯度経度指定）
+      const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${bldg.lat},${bldg.lng}&travelmode=walking`;
+      document.getElementById('btn-google-maps').href = googleMapsUrl;
+
+      // ボトムシートを表示し、初期ヒントを隠す
+      mapHintBanner.classList.add('hidden');
+      bottomSheet.classList.remove('translate-y-full', 'opacity-0', 'pointer-events-none');
+
+      // 地図を選択した建物へスムーズ移動（下部ボトムシートに隠れないよう少し南側へオフセット）
+      if (shouldFocus) {
+        focusOnBuilding(bldg);
+      }
+    }
+
+    /**
+     * ボトムシートの高さを考慮してピンが画面上半分に見やすく収まるよう地図移動
+     */
+    function focusOnBuilding(bldg) {
+      const targetZoom = 18;
+      // 緯度を少し南へずらすことで、画面上部の地図領域にピンが中央表示される
+      const latOffset = -0.00055;
+      state.map.flyTo([bldg.lat + latOffset, bldg.lng], targetZoom, {
+        duration: 0.65
+      });
+    }
+
+    /**
+     * ボトムシートを閉じる
+     */
+    function closeBottomSheet() {
+      state.selectedId = null;
+      renderQuickChips();
+      renderMapMarkers();
+      bottomSheet.classList.add('translate-y-full', 'opacity-0', 'pointer-events-none');
+      mapHintBanner.classList.remove('hidden');
+    }
+
+    /**
+     * イベントリスナーの登録
+     */
+    function bindEvents() {
+      // 地図レイヤー切り替えボタン
+      btnLayerStreet.addEventListener('click', () => switchMapLayer('street'));
+      btnLayerSatellite.addEventListener('click', () => switchMapLayer('satellite'));
+
+      // ズーム＆全体リセットボタン
+      document.getElementById('btn-zoom-in').addEventListener('click', () => state.map.zoomIn());
+      document.getElementById('btn-zoom-out').addEventListener('click', () => state.map.zoomOut());
+      document.getElementById('btn-zoom-reset').addEventListener('click', () => {
+        state.map.flyTo(CAMPUS_CENTER, DEFAULT_ZOOM, { duration: 0.6 });
+      });
+
+      // 検索バー入力
+      searchInput.addEventListener('input', (e) => {
+        state.searchQuery = e.target.value;
+        btnClearSearch.classList.toggle('hidden', state.searchQuery === '');
+        renderQuickChips();
+        renderMapMarkers();
+
+        const matches = filterBuildings(state.searchQuery);
+        if (matches.length === 1 && state.searchQuery.trim() !== '') {
+          selectBuilding(matches[0].id, true);
+        }
+      });
+
+      // 検索クリアボタン
+      btnClearSearch.addEventListener('click', () => {
+        searchInput.value = '';
+        state.searchQuery = '';
+        btnClearSearch.classList.add('hidden');
+        renderQuickChips();
+        renderMapMarkers();
+        searchInput.focus();
+      });
+
+      // ボトムシート操作
+      document.getElementById('btn-close-sheet').addEventListener('click', closeBottomSheet);
+
+      document.getElementById('btn-prev-bldg').addEventListener('click', () => {
+        const idx = BUILDINGS.findIndex(b => b.id === state.selectedId);
+        const prevIdx = (idx - 1 + BUILDINGS.length) % BUILDINGS.length;
+        selectBuilding(BUILDINGS[prevIdx].id, true);
+      });
+
+      document.getElementById('btn-next-bldg').addEventListener('click', () => {
+        const idx = BUILDINGS.findIndex(b => b.id === state.selectedId);
+        const nextIdx = (idx + 1) % BUILDINGS.length;
+        selectBuilding(BUILDINGS[nextIdx].id, true);
+      });
+
+      document.getElementById('btn-focus-bldg').addEventListener('click', () => {
+        if (state.selectedId) {
+          const bldg = BUILDINGS.find(b => b.id === state.selectedId);
+          if (bldg) focusOnBuilding(bldg);
+        }
+      });
+
+      // 一覧モーダル開閉
+      document.getElementById('btn-all-list').addEventListener('click', () => {
+        listModal.classList.remove('hidden');
+      });
+      document.getElementById('btn-close-modal').addEventListener('click', () => {
+        listModal.classList.add('hidden');
+      });
+      listModal.addEventListener('click', (e) => {
+        if (e.target === listModal) listModal.classList.add('hidden');
+      });
+    }
+
+    // アプリ起動
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
